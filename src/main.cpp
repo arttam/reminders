@@ -124,6 +124,14 @@ int main(int argc, char **argv)
       return query;
 	});
 
+	const auto buildSearch([](const std::string &where) {
+		std::string query(getSome);
+		auto        filterPos = query.find("{{WHERE}}");
+		query.replace(filterPos, 9, where);
+
+      return query;
+	});
+
    std::string queryStr;
 	std::string command;
    std::cout << "\n: ";
@@ -151,6 +159,40 @@ int main(int argc, char **argv)
                         break;
                   }
                }
+            }
+            break;
+         case 's':
+         case 'S':
+            if (command.size() == 1) {
+               // Plain search
+               command.erase(0, 2);
+               queryStr = buildSearch(command);
+            }
+            else {
+               switch(command[1]) {
+                  case 'n':
+                  case 'N': {
+                               command.replace(0, 3, "name like '");
+                               command.append("'");
+                            }
+                     break;
+                  case 'l':
+                  case 'L':{
+                               command.replace(0, 3, "login like '");
+                               command.append("'");
+                            }
+
+                     break;
+                  case 't':
+                  case 'T':{
+                               command.replace(0, 3, "type like '");
+                               command.append("'");
+                            }
+
+                     break;
+               }
+               queryStr = buildSearch(command);
+               std::cout << "Searching like: " << queryStr << std::endl;
             }
             break;
       }
