@@ -22,6 +22,8 @@ const std::string getAll("select rowid, * from reminders order by {{ORDER}}");
 const std::string getSome("select rowid, * from reminders where {{WHERE}}");
 const std::string getMexLength("select max(length(rowid)), max(length(name)), max(length(type)), max(length(login)), max(length(md5)), max(length(hint)), max(length(details)) from reminders");
 
+
+
 int main(int argc, char **argv)
 {
    std::filesystem::path binPath(argv[0]);
@@ -134,6 +136,22 @@ int main(int argc, char **argv)
 
    std::string queryStr;
 	std::string command;
+
+   const auto listReminders([]() {
+   });
+
+   const auto searchReminders([]() {
+   });
+
+   const auto editReminder([]() {
+   });
+
+   const auto addReminder([]() {
+   });
+
+   const auto delReminder([]() {
+   });
+
    std::cout << "\n: ";
 	std::getline(std::cin, command);
 	while (!command.empty() && command[0] != 'q') {
