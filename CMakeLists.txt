@@ -36,6 +36,7 @@ enable_testing()
 
 add_subdirectory(lib)
 add_subdirectory(test)
+add_subdirectory(server)
 
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE dapi)
