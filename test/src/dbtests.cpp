@@ -1,5 +1,6 @@
 #include "dapi.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -57,10 +58,8 @@ int insertReminders()
 		return 1;
 	}
 
-	for (const auto& reminder : reminders) {
-		if (!dapi.insert(reminder)) {
-			return 1;
-		}
+	if (!std::ranges::all_of(reminders, [&](const Reminder& reminder) { return dapi.insert(reminder); })) {
+		return 1;
 	}
 	return 0;
 }
@@ -94,10 +93,9 @@ int emptyTable()
 	if (widths.size() != 7) {
 		return fail(dapi, std::format("expected 7 widths, got {}", widths.size()));
 	}
-	for (const int width : widths) {
-		if (width != 0) {
-			return fail(dapi, std::format("empty column width was {}", width));
-		}
+	if (const auto nonzero = std::ranges::find_if(widths, [](const int width) { return width != 0; });
+	    nonzero != widths.end()) {
+		return fail(dapi, std::format("empty column width was {}", *nonzero));
 	}
 	if (!dapi.getAll().empty() || !dapi.errors().empty()) {
 		return fail(dapi, "empty table did not select cleanly");
@@ -117,10 +115,8 @@ int orderRows()
 	    {-1, "Alice", "Home", "a@t", "m", "h", "d"},
 	    {-1, "Bob", "Home", "b@t", "m", "h", "d"},
 	};
-	for (const Reminder& reminder : rows) {
-		if (!dapi.insert(reminder)) {
-			return fail(dapi, "insert failed");
-		}
+	if (!std::ranges::all_of(rows, [&](const Reminder& reminder) { return dapi.insert(reminder); })) {
+		return fail(dapi, "insert failed");
 	}
 
 	const Reminders byName = dapi.select("name");

@@ -1,9 +1,11 @@
 #include "dapi.h"
 
+#include <algorithm>
 #include <charconv>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -42,16 +44,13 @@ std::optional<Filter> parseFilter(const std::string& text)
 
 std::vector<std::string> split(const std::string& text, char separator)
 {
+	// An empty line is one empty field. views::split yields no parts for an empty range.
+	if (text.empty()) {
+		return {""};
+	}
 	std::vector<std::string> parts;
-	std::size_t              start = 0;
-	while (start <= text.size()) {
-		const std::size_t found = text.find(separator, start);
-		if (found == std::string::npos) {
-			parts.push_back(text.substr(start));
-			break;
-		}
-		parts.push_back(text.substr(start, found - start));
-		start = found + 1;
+	for (const auto part : text | std::views::split(std::views::single(separator))) {
+		parts.emplace_back(part.begin(), part.end());
 	}
 	return parts;
 }
@@ -212,10 +211,8 @@ int main(int argc, char** argv)
 		if (!dapi.errors().empty()) {
 			return false;
 		}
-		for (const Reminder& reminder : rows) {
-			if (reminder.id == rowId) {
-				return true;
-			}
+		if (std::ranges::any_of(rows, [rowId](const Reminder& reminder) { return reminder.id == rowId; })) {
+			return true;
 		}
 		std::cout << "No row " << rowId << '\n';
 		return false;

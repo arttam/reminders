@@ -1,7 +1,9 @@
 #include "Dapi_Impl.h"
 
+#include <algorithm>
 #include <format>
 #include <iostream>
+#include <iterator>
 
 const std::string CreateReminders{
     "CREATE TABLE IF NOT EXISTS reminders(name text, type text, login text, md5 text, hint text, details text);"};
@@ -69,10 +71,11 @@ std::vector<int> Dapi_Impl::getFieldsMaxLen() const
 	        GetMexLength.c_str(),
 	        [](void *pToVector, int columnCount, char **columnValues, char **columntNames) {
 		        std::vector<int> *pResponse = reinterpret_cast<std::vector<int> *>(pToVector);
-		        for (int colNr = 0; colNr < columnCount; ++colNr) {
-			        // max(length(...)) is SQL NULL when every value in that column is NULL.
-			        const char *value = columnValues[colNr];
-			        pResponse->emplace_back(value == nullptr ? 0 : std::stoi(value));
+		        // max(length(...)) is SQL NULL when every value in that column is NULL.
+		        // A zero count must not form a pointer range from a null columnValues.
+		        if (columnCount > 0) {
+			        std::ranges::transform(columnValues, columnValues + columnCount, std::back_inserter(*pResponse),
+			                               [](const char *value) { return value == nullptr ? 0 : std::stoi(value); });
 		        }
 
 		        return 0;
@@ -135,13 +138,12 @@ std::string columnText(sqlite3_stmt *stmt, int column)
 const char *Dapi_Impl::allowedColumn(const std::string &name) const
 {
 	static const char *columns[]{"name", "type", "login", "md5", "hint", "details"};
-	for (const char *column : columns) {
-		if (name == column) {
-			return column;
-		}
+	const auto         found = std::ranges::find_if(columns, [&](const char *column) { return name == column; });
+	if (found == std::end(columns)) {
+		errors_.emplace_back(std::format("Unknown column '{}'", name));
+		return nullptr;
 	}
-	errors_.emplace_back(std::format("Unknown column '{}'", name));
-	return nullptr;
+	return *found;
 }
 
 const char *Dapi_Impl::allowedOrder(const std::string &name) const
@@ -165,7 +167,7 @@ bool Dapi_Impl::bindAssignments(const std::unordered_map<std::string, std::strin
 			assignments += ", ";
 		}
 		assignments += std::format("{} = ?", column);
-		bound.push_back(value);
+		bound.emplace_back(value);
 	}
 	return true;
 }
@@ -178,7 +180,7 @@ bool Dapi_Impl::bindFilter(const Filter &filter, std::string &sql, std::vector<s
 	}
 	const char *compare = filter.compare == Compare::Equal ? "=" : "like";
 	sql += std::format(" where {} {} ?", column, compare);
-	bound.push_back(filter.value);
+	bound.emplace_back(filter.value);
 	return true;
 }
 
@@ -227,7 +229,7 @@ Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filt
 		reminder.md5     = columnText(stmt.get(), static_cast<int>(ReminderField::MD5));
 		reminder.hint    = columnText(stmt.get(), static_cast<int>(ReminderField::HINT));
 		reminder.details = columnText(stmt.get(), static_cast<int>(ReminderField::DETAILS));
-		response.push_back(std::move(reminder));
+		response.emplace_back(std::move(reminder));
 	}
 	if (rc != SQLITE_DONE) {
 		errors_.emplace_back(std::format("Failed to get records: '{}'", sqlite3_errmsg(db_.get())));
@@ -256,7 +258,7 @@ bool Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::str
 	if (!bindAssignments(values, assignments, bound)) {
 		return false;
 	}
-	bound.push_back(std::to_string(rowId));
+	bound.emplace_back(std::to_string(rowId));
 	return run(std::format("update reminders set {} where rowid = ?", assignments), bound);
 }
 
