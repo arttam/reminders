@@ -4,16 +4,34 @@
 #include <cctype>
 #include <cstdint>
 #include <format>
-#include <iostream>
+#include <fstream>
 #include <iterator>
 #include <mutex>
 
 const std::string CreateReminders{
     "CREATE TABLE IF NOT EXISTS reminders(name text, type text, login text, md5 text, hint text, details text);"};
 
+namespace {
+
+// Appends one line to dapi.log in the working directory. Its own lock is
+// separate from the database lock, so a call made while that lock is held
+// cannot deadlock.
+void writeLog(const std::string &message)
+{
+	static std::mutex logMutex;
+	std::lock_guard<std::mutex> lock(logMutex);
+	std::ofstream out("dapi.log", std::ios::app);
+	if (!out) {
+		return;
+	}
+	out << message << '\n';
+}
+
+} // namespace
+
 void delSQLite(sqlite3 *pDB)
 {
-	std::cout << "Freeing SQLite3" << std::endl;
+	writeLog("Freeing SQLite3");
 	if (pDB) {
 		sqlite3_close(pDB);
 	}
@@ -55,7 +73,7 @@ bool Dapi_Impl::init(const char *dbPath)
 	}
 	db_.reset(db);
 
-	std::cout << "Opened DB succeessfully" << std::endl;
+	writeLog("Opened DB succeessfully");
 	return true;
 }
 

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
-#include <thread>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <thread>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -37,8 +39,18 @@ int initDB()
 		std::filesystem::remove(TestDBPath);
 	}
 
+	const std::filesystem::path logPath{"dapi.log"};
+	std::filesystem::remove(logPath);
+
 	Dapi dapi;
 	if (!dapi.init(TestDBPath.c_str())) {
+		return 1;
+	}
+
+	std::ifstream log(logPath);
+	const std::string contents((std::istreambuf_iterator<char>(log)), {});
+	if (contents.find("Opened DB succeessfully") == std::string::npos) {
+		std::cerr << "dapi.log is missing the open message\n";
 		return 1;
 	}
 	return 0;
