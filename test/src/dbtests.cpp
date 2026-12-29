@@ -216,6 +216,60 @@ int deleteRow()
 	return 0;
 }
 
+int checkPassword()
+{
+	Dapi dapi;
+	if (const int rc = openFresh("/tmp/testdb-check", dapi); rc != 0) {
+		return rc;
+	}
+
+	// RFC 1321: MD5("abc") and MD5("").
+	const std::string abcHash{"900150983cd24fb0d6963f7d28e17f72"};
+	const std::string emptyHash{"d41d8cd98f00b204e9800998ecf8427e"};
+	if (!dapi.insert({-1, "Alpha", "Home", "a@t", abcHash, "h", "d"}) ||
+	    !dapi.insert({-1, "Beta", "Work", "b@t", emptyHash, "h", "d"})) {
+		return fail(dapi, "insert failed");
+	}
+
+	const Reminders rows = dapi.getAll();
+	const auto      alpha = std::ranges::find_if(rows, [](const Reminder& reminder) { return reminder.name == "Alpha"; });
+	const auto      beta  = std::ranges::find_if(rows, [](const Reminder& reminder) { return reminder.name == "Beta"; });
+	if (alpha == rows.end() || beta == rows.end()) {
+		return fail(dapi, "inserted rows were not found");
+	}
+
+	if (dapi.checkPassword(-1, "abc") || dapi.errors().size() != 1) {
+		return fail(dapi, "negative id should fail");
+	}
+	if (!dapi.checkPassword(alpha->id, "abc") || !dapi.errors().empty()) {
+		return fail(dapi, "abc should match Alpha");
+	}
+	if (dapi.checkPassword(alpha->id, "ABC") || !dapi.errors().empty()) {
+		return fail(dapi, "password check is case sensitive");
+	}
+	if (dapi.checkPassword(alpha->id, "") || !dapi.errors().empty()) {
+		return fail(dapi, "empty password should not match Alpha");
+	}
+	if (!dapi.checkPassword(beta->id, "") || !dapi.errors().empty()) {
+		return fail(dapi, "empty password should match Beta");
+	}
+	if (dapi.checkPassword(beta->id, "abc") || !dapi.errors().empty()) {
+		return fail(dapi, "abc should not match Beta");
+	}
+
+	if (!dapi.update(alpha->id, {{"md5", "900150983CD24FB0D6963F7D28E17F72"}})) {
+		return fail(dapi, "update failed");
+	}
+	if (!dapi.checkPassword(alpha->id, "abc") || !dapi.errors().empty()) {
+		return fail(dapi, "uppercase stored hash should match");
+	}
+
+	if (dapi.checkPassword(9999, "abc") || dapi.errors().empty()) {
+		return fail(dapi, "missing row should be an error");
+	}
+	return 0;
+}
+
 std::unordered_map<std::string, std::function<int()>> tests{{"smoke_success", success},
                                                             {"smoke_failure", failure},
                                                             {"init_db", initDB},
@@ -225,7 +279,8 @@ std::unordered_map<std::string, std::function<int()>> tests{{"smoke_success", su
                                                             {"order_rows", orderRows},
                                                             {"filter_rows", filterRows},
                                                             {"update_row", updateRow},
-                                                            {"delete_row", deleteRow}};
+                                                            {"delete_row", deleteRow},
+                                                            {"check_password", checkPassword}};
 
 int main(int argc, char** argv)
 {

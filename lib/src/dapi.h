@@ -43,6 +43,12 @@ public:
 	Reminders        select(const std::string& order = {}, std::optional<Filter> filter = std::nullopt) const;
 
 	bool insert(const Reminder& reminder) const;
+
+	// True when the row's md5 column equals the MD5 of password, as 32 hex digits.
+	// Either hex case matches. A wrong password returns false and leaves errors empty.
+	// A negative id or a missing row returns false and records an error.
+	bool checkPassword(int rowId, const std::string& password) const;
+
 	bool update(int rowId, const std::unordered_map<std::string, std::string>& values) const;
 	bool update(const Filter& filter, const std::unordered_map<std::string, std::string>& values) const;
 	bool deleteById(int rowId) const;

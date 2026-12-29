@@ -32,6 +32,7 @@ public:
 	Reminders        select(const std::string& order = {}, std::optional<Filter> filter = std::nullopt) const;
 
 	bool insert(const Reminder& reminder);
+	bool checkPassword(int rowId, const std::string& password) const;
 	bool update(int rowId, const std::unordered_map<std::string, std::string>& values);
 	bool update(const Filter& filter, const std::unordered_map<std::string, std::string>& values);
 	bool deleteById(int rowId);

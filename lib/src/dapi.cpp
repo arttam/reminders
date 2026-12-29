@@ -44,6 +44,11 @@ bool Dapi::insert(const Reminder& reminder) const
 	return impl->insert(reminder);
 }
 
+bool Dapi::checkPassword(int rowId, const std::string& password) const
+{
+	return impl->checkPassword(rowId, password);
+}
+
 bool Dapi::update(int rowId, const std::unordered_map<std::string, std::string>& values) const
 {
 	return impl->update(rowId, values);
