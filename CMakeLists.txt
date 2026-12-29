@@ -34,6 +34,7 @@ FetchContent_MakeAvailable(nlohmann_json cpp-httplib)
 
 enable_testing()
 
+add_subdirectory(model)
 add_subdirectory(lib)
 add_subdirectory(test)
 add_subdirectory(server)

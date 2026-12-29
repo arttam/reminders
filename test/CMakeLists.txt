@@ -1,5 +1,5 @@
 add_executable(DBTests src/dbtests.cpp)
-target_link_libraries(DBTests PRIVATE dapi)
+target_link_libraries(DBTests PRIVATE dapi model_json)
 
 # Smokes
 add_test(NAME Smoke.success COMMAND DBTests smoke_success)
