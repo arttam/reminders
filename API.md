@@ -7,6 +7,7 @@
 POST   /api/v1/reminders
 ```
 > This call, at this point, will include password in plain text, it will be hashed on server side
+>
 > Minimal set of fields needed: `name`, `login`, `hint`
 #### Response:
 - 201 - Reminder created with success, with `Location` header containing created reminder URI
@@ -73,8 +74,10 @@ PUT    /api/v1/reminders/{id}
 ```
 Payload - complete reminder payload
 > This call, at this point, may include password, which will be hashed on server side
+>
 > If password not included, existing hash will be cleared out
-> id field already specified it URI, so, if provided - will be ignored
+>
+> id field already specified in URI, so, if provided - will be ignored
 
 #### Response:
 - 204 - Reminder updated with success
@@ -88,7 +91,8 @@ PATCH  /api/v1/reminders/{id}
 ```
 Payload - JSON of fields to be updated
 > This call, at this point, might include password, which will be hashed on server side
-> id field already specified it URI, so, if provided - will be ignored
+>
+> id field already specified in URI, so, if provided - will be ignored
 
 #### Response:
 - 204 - Reminder updated with success
