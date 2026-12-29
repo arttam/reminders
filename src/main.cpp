@@ -50,6 +50,11 @@ int main(int argc, char** argv)
 		showErrors(dapi);
 		return 1;
 	}
+	if (!dapi.createReminders()) {
+		std::cerr << "Failed to create reminders table in " << dbPath << '\n';
+		showErrors(dapi);
+		return 1;
+	}
 
 	const std::vector<int> fieldMaxLen = dapi.getFieldsMaxLen();
 	if (fieldMaxLen.size() < 7) {

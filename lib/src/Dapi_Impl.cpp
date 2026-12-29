@@ -62,7 +62,7 @@ std::vector<int> Dapi_Impl::getFieldsMaxLen() const
 	beginCall();
 
 	std::vector<int> response;
-	char            *possibleError;
+	char            *possibleError{nullptr};
 
 	if (int rc = sqlite3_exec(
 	        db_.get(),
@@ -70,7 +70,9 @@ std::vector<int> Dapi_Impl::getFieldsMaxLen() const
 	        [](void *pToVector, int columnCount, char **columnValues, char **columntNames) {
 		        std::vector<int> *pResponse = reinterpret_cast<std::vector<int> *>(pToVector);
 		        for (int colNr = 0; colNr < columnCount; ++colNr) {
-			        pResponse->emplace_back(std::stoi(columnValues[colNr]));
+			        // max(length(...)) is SQL NULL when every value in that column is NULL.
+			        const char *value = columnValues[colNr];
+			        pResponse->emplace_back(value == nullptr ? 0 : std::stoi(value));
 		        }
 
 		        return 0;
