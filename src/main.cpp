@@ -1,9 +1,12 @@
 #include "dapi.h"
 
+#include <charconv>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -37,6 +40,51 @@ std::optional<Filter> parseFilter(const std::string& text)
 	return filter;
 }
 
+std::vector<std::string> split(const std::string& text, char separator)
+{
+	std::vector<std::string> parts;
+	std::size_t              start = 0;
+	while (start <= text.size()) {
+		const std::size_t found = text.find(separator, start);
+		if (found == std::string::npos) {
+			parts.push_back(text.substr(start));
+			break;
+		}
+		parts.push_back(text.substr(start, found - start));
+		start = found + 1;
+	}
+	return parts;
+}
+
+std::optional<int> parseRowId(const std::string& text)
+{
+	int value = 0;
+	const char* const begin = text.data();
+	const char* const end   = begin + text.size();
+	const auto [ptr, error] = std::from_chars(begin, end, value);
+	if (error != std::errc{} || ptr != end || value < 0) {
+		return std::nullopt;
+	}
+	return value;
+}
+
+// "name=Ada|hint=it's a hint". The value is everything after the first '='.
+std::optional<std::unordered_map<std::string, std::string>> parseAssignments(const std::string& text)
+{
+	if (text.empty()) {
+		return std::nullopt;
+	}
+	std::unordered_map<std::string, std::string> values;
+	for (const std::string& part : split(text, '|')) {
+		const std::size_t eq = part.find('=');
+		if (eq == std::string::npos || eq == 0) {
+			return std::nullopt;
+		}
+		values[part.substr(0, eq)] = part.substr(eq + 1);
+	}
+	return values;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -56,7 +104,7 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	const std::vector<int> fieldMaxLen = dapi.getFieldsMaxLen();
+	std::vector<int> fieldMaxLen = dapi.getFieldsMaxLen();
 	if (fieldMaxLen.size() < 7) {
 		std::cerr << "Could not read column widths from " << dbPath << '\n';
 		showErrors(dapi);
@@ -149,6 +197,98 @@ int main(int argc, char** argv)
 		return true;
 	});
 
+	const auto refreshWidths([&]() {
+		std::vector<int> next = dapi.getFieldsMaxLen();
+		if (next.size() < 7) {
+			showErrors(dapi);
+			return;
+		}
+		fieldMaxLen = std::move(next);
+	});
+
+	const auto rowExists([&](int rowId) {
+		const Reminders rows = dapi.getAll();
+		showErrors(dapi);
+		if (!dapi.errors().empty()) {
+			return false;
+		}
+		for (const Reminder& reminder : rows) {
+			if (reminder.id == rowId) {
+				return true;
+			}
+		}
+		std::cout << "No row " << rowId << '\n';
+		return false;
+	});
+
+	const auto addReminder([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: a name|type|login|md5|hint|details\n";
+			return;
+		}
+		const std::vector<std::string> fields = split(command.substr(2), '|');
+		if (fields.size() != 6) {
+			std::cout << "Add needs 6 fields: name|type|login|md5|hint|details\n";
+			return;
+		}
+		const Reminder reminder{-1, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]};
+		if (!dapi.insert(reminder)) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Added\n";
+	});
+
+	const auto editReminder([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: e <rowid> name=Ada|hint=new hint\n";
+			return;
+		}
+		const std::string rest = command.substr(2);
+		const std::size_t gap  = rest.find(' ');
+		if (gap == std::string::npos) {
+			std::cout << "Use: e <rowid> column=value|column=value\n";
+			return;
+		}
+		const std::optional<int> rowId = parseRowId(rest.substr(0, gap));
+		const auto values = parseAssignments(rest.substr(gap + 1));
+		if (!rowId || !values) {
+			std::cout << "Use: e <rowid> column=value|column=value\n";
+			return;
+		}
+		if (!rowExists(*rowId)) {
+			return;
+		}
+		if (!dapi.update(*rowId, *values)) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Updated " << *rowId << '\n';
+	});
+
+	const auto deleteReminder([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: d <rowid>\n";
+			return;
+		}
+		const std::optional<int> rowId = parseRowId(command.substr(2));
+		if (!rowId) {
+			std::cout << "Use: d <rowid>\n";
+			return;
+		}
+		if (!rowExists(*rowId)) {
+			return;
+		}
+		if (!dapi.deleteById(*rowId)) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Deleted " << *rowId << '\n';
+	});
+
 	std::cout << "\n: ";
 	std::getline(std::cin, command);
 	while (!command.empty() && command[0] != 'q' && command[0] != 'Q') {
@@ -166,8 +306,20 @@ int main(int argc, char** argv)
 					showReminders();
 				}
 				break;
+			case 'a':
+			case 'A':
+				addReminder();
+				break;
+			case 'e':
+			case 'E':
+				editReminder();
+				break;
+			case 'd':
+			case 'D':
+				deleteReminder();
+				break;
 			default:
-				std::cout << "Unknown command. l[n|t|l] lists, s[n|l|t] searches, q quits\n";
+				std::cout << "Unknown command. l lists, s searches, a adds, e edits, d deletes, q quits\n";
 				break;
 		}
 
