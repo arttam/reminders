@@ -38,8 +38,12 @@ public:
 	bool deleteByFilter(const Filter& filter);
 
 	const std::vector<std::string>& errors() const;
+	bool                            valid() const;
 
 private:
+	// Public operations start by dropping errors from the previous call.
+	void beginCall() const;
+
 	// Returns the canonical spelling, or nullptr after recording an error.
 	// SQLite cannot bind a column name, so only these words may enter the SQL.
 	const char* allowedColumn(const std::string& name) const;

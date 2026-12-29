@@ -24,6 +24,11 @@ const std::vector<std::string>& Dapi::errors() const
 	return impl->errors();
 }
 
+bool Dapi::valid() const
+{
+	return impl->valid();
+}
+
 std::vector<int> Dapi::getFieldsMaxLen() const
 {
 	return impl->getFieldsMaxLen();

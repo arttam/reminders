@@ -24,11 +24,25 @@ const std::vector<std::string> &Dapi_Impl::errors() const
 	return errors_;
 }
 
+bool Dapi_Impl::valid() const
+{
+	return db_ != nullptr;
+}
+
+void Dapi_Impl::beginCall() const
+{
+	errors_.clear();
+}
+
 bool Dapi_Impl::init(const char *dbPath)
 {
+	beginCall();
+
 	sqlite3 *db{nullptr};
 	if (int rc = sqlite3_open(dbPath, &db); rc) {
-		std::cerr << "Error opening DB " << sqlite3_errmsg(db) << std::endl;
+		const char *message = db == nullptr ? "unknown error" : sqlite3_errmsg(db);
+		errors_.emplace_back(std::format("Error opening DB {}", message));
+		sqlite3_close(db);
 		return false;
 	}
 	db_.reset(db);
@@ -39,11 +53,14 @@ bool Dapi_Impl::init(const char *dbPath)
 
 bool Dapi_Impl::createReminders()
 {
+	beginCall();
 	return run(CreateReminders, {});
 }
 
 std::vector<int> Dapi_Impl::getFieldsMaxLen() const
 {
+	beginCall();
+
 	std::vector<int> response;
 	char            *possibleError;
 
@@ -178,6 +195,8 @@ bool Dapi_Impl::run(const std::string &sql, const std::vector<std::string> &valu
 
 Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filter) const
 {
+	beginCall();
+
 	const char *orderBy = order.empty() ? "rowid" : allowedOrder(order);
 	if (orderBy == nullptr) {
 		return Reminders{};
@@ -217,12 +236,14 @@ Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filt
 
 bool Dapi_Impl::insert(const Reminder &reminder)
 {
+	beginCall();
 	return run("insert into reminders(name, type, login, md5, hint, details) values(?, ?, ?, ?, ?, ?)",
 	           {reminder.name, reminder.type, reminder.login, reminder.md5, reminder.hint, reminder.details});
 }
 
 bool Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::string> &values)
 {
+	beginCall();
 	if (rowId < 0 || values.empty()) {
 		errors_.emplace_back("Wrong update parameters, cannot proceed");
 		return false;
@@ -239,6 +260,7 @@ bool Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::str
 
 bool Dapi_Impl::update(const Filter &filter, const std::unordered_map<std::string, std::string> &values)
 {
+	beginCall();
 	if (values.empty()) {
 		errors_.emplace_back("Wrong update parameters, cannot proceed");
 		return false;
@@ -258,11 +280,13 @@ bool Dapi_Impl::update(const Filter &filter, const std::unordered_map<std::strin
 
 bool Dapi_Impl::deleteById(int rowId)
 {
+	beginCall();
 	return run("delete from reminders where rowid = ?", {std::to_string(rowId)});
 }
 
 bool Dapi_Impl::deleteByFilter(const Filter &filter)
 {
+	beginCall();
 	std::string              sql{"delete from reminders"};
 	std::vector<std::string> bound;
 	if (!bindFilter(filter, sql, bound)) {

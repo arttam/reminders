@@ -7,11 +7,10 @@
 
 namespace {
 
-void showNewErrors(const Dapi& dapi, std::size_t errorsBefore)
+void showErrors(const Dapi& dapi)
 {
-	const auto& errors = dapi.errors();
-	for (std::size_t i = errorsBefore; i < errors.size(); ++i) {
-		std::cerr << errors[i] << '\n';
+	for (const auto& error : dapi.errors()) {
+		std::cerr << error << '\n';
 	}
 }
 
@@ -48,13 +47,14 @@ int main(int argc, char** argv)
 	Dapi dapi;
 	if (!dapi.init(dbPath.c_str())) {
 		std::cerr << "Failed to open " << dbPath << '\n';
+		showErrors(dapi);
 		return 1;
 	}
 
 	const std::vector<int> fieldMaxLen = dapi.getFieldsMaxLen();
 	if (fieldMaxLen.size() < 7) {
 		std::cerr << "Could not read column widths from " << dbPath << '\n';
-		showNewErrors(dapi, 0);
+		showErrors(dapi);
 		return 1;
 	}
 
@@ -76,7 +76,6 @@ int main(int argc, char** argv)
 	});
 
 	const auto listReminders([&]() {
-		const std::size_t errorsBefore = dapi.errors().size();
 		if (command.size() == 1) {
 			reminders = dapi.getAll();
 		}
@@ -101,7 +100,7 @@ int main(int argc, char** argv)
 			}
 			reminders = dapi.select(order);
 		}
-		showNewErrors(dapi, errorsBefore);
+		showErrors(dapi);
 		return true;
 	});
 
@@ -140,9 +139,8 @@ int main(int argc, char** argv)
 
 		const char* compare = filter->compare == Compare::Equal ? "=" : "like";
 		std::cout << "Searching " << filter->column << ' ' << compare << ' ' << filter->value << '\n';
-		const std::size_t errorsBefore = dapi.errors().size();
-		reminders                       = dapi.select({}, *filter);
-		showNewErrors(dapi, errorsBefore);
+		reminders = dapi.select({}, *filter);
+		showErrors(dapi);
 		return true;
 	});
 
