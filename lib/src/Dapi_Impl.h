@@ -16,7 +16,6 @@ const std::string GetMexLength{
     "select max(length(rowid)), max(length(name)), max(length(type)), max(length(login)), "
     "max(length(md5)), max(length(hint)), max(length(details)) from reminders"};
 
-// sqlite> insert into reminders values('NEST','Home','name@bbc.co.uk','N/A','V*NEST24','NEST Pension Provider');\
 
 using SQLiteDel = std::function<void(sqlite3*)>;
 using SQLiteUP  = std::unique_ptr<sqlite3, SQLiteDel>;
