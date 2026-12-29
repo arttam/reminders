@@ -328,6 +328,31 @@ int concurrentInserts()
 	return 0;
 }
 
+int reminderJson()
+{
+	const Reminder withPassword{17, "CWJobs", "Work", "gmailWork", "not-the-hash", "JobsHint", "CWJobs Recruitment"};
+	const nlohmann::json with = withPassword;
+	const nlohmann::json expected{{"id", 17},
+	                              {"name", "CWJobs"},
+	                              {"type", "Work"},
+	                              {"login", "gmailWork"},
+	                              {"hasPassword", true},
+	                              {"hint", "JobsHint"},
+	                              {"details", "CWJobs Recruitment"}};
+	if (with != expected || with.contains("md5")) {
+		std::cerr << with.dump() << '\n';
+		return 1;
+	}
+
+	const Reminder       without{18, "GoDaddy", "Home", "123", "", "DaddysHint", "domain"};
+	const nlohmann::json empty = without;
+	if (empty.at("hasPassword") != false || empty.contains("md5") || empty.at("name") != "GoDaddy") {
+		std::cerr << empty.dump() << '\n';
+		return 1;
+	}
+	return 0;
+}
+
 std::unordered_map<std::string, std::function<int()>> tests{{"smoke_success", success},
                                                             {"smoke_failure", failure},
                                                             {"init_db", initDB},
@@ -339,7 +364,8 @@ std::unordered_map<std::string, std::function<int()>> tests{{"smoke_success", su
                                                             {"update_row", updateRow},
                                                             {"delete_row", deleteRow},
                                                             {"check_password", checkPassword},
-                                                            {"concurrent_inserts", concurrentInserts}};
+                                                            {"concurrent_inserts", concurrentInserts},
+                                                            {"reminder_json", reminderJson}};
 
 int main(int argc, char** argv)
 {
