@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -38,8 +39,9 @@ public:
 	bool deleteById(int rowId);
 	bool deleteByFilter(const Filter& filter);
 
-	const std::vector<std::string>& errors() const;
-	bool                            valid() const;
+	// A copy. Another call may clear the vector, so a reference would race.
+	std::vector<std::string> errors() const;
+	bool                     valid() const;
 
 private:
 	// Public operations start by dropping errors from the previous call.
@@ -55,6 +57,10 @@ private:
 	                     std::vector<std::string>&                           bound) const;
 	bool bindFilter(const Filter& filter, std::string& sql, std::vector<std::string>& bound) const;
 	bool run(const std::string& sql, const std::vector<std::string>& values);
+
+	// Held for the whole of every public call that touches db_ or errors_.
+	// Private helpers assume it is already held and do not lock again.
+	mutable std::mutex mutex_;
 
 	mutable std::vector<std::string> errors_;
 

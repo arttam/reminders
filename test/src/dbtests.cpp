@@ -1,7 +1,9 @@
 #include "dapi.h"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <thread>
 #include <format>
 #include <functional>
 #include <iostream>
@@ -283,6 +285,37 @@ int checkPassword()
 	return 0;
 }
 
+int concurrentInserts()
+{
+	Dapi dapi;
+	if (const int rc = openFresh("/tmp/testdb-threads", dapi); rc != 0) {
+		return rc;
+	}
+
+	constexpr int     perThread = 20;
+	std::atomic<int>  failures{0};
+	const auto        insertSome = [&](const char* name) {
+		for (int i = 0; i < perThread; ++i) {
+			if (!dapi.insert({-1, name, "T", "l", "", "h", "d"})) {
+				failures.fetch_add(1);
+			}
+		}
+	};
+	std::thread first(insertSome, "One");
+	std::thread second(insertSome, "Two");
+	first.join();
+	second.join();
+
+	if (failures != 0) {
+		return fail(dapi, std::format("{} inserts failed", failures.load()));
+	}
+	const Reminders rows = dapi.getAll();
+	if (rows.size() != perThread * 2 || !dapi.errors().empty()) {
+		return fail(dapi, std::format("expected {} rows, got {}", perThread * 2, rows.size()));
+	}
+	return 0;
+}
+
 std::unordered_map<std::string, std::function<int()>> tests{{"smoke_success", success},
                                                             {"smoke_failure", failure},
                                                             {"init_db", initDB},
@@ -293,7 +326,8 @@ std::unordered_map<std::string, std::function<int()>> tests{{"smoke_success", su
                                                             {"filter_rows", filterRows},
                                                             {"update_row", updateRow},
                                                             {"delete_row", deleteRow},
-                                                            {"check_password", checkPassword}};
+                                                            {"check_password", checkPassword},
+                                                            {"concurrent_inserts", concurrentInserts}};
 
 int main(int argc, char** argv)
 {

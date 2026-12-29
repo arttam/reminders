@@ -6,6 +6,7 @@
 #include <format>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 
 const std::string CreateReminders{
     "CREATE TABLE IF NOT EXISTS reminders(name text, type text, login text, md5 text, hint text, details text);"};
@@ -23,13 +24,15 @@ Dapi_Impl::Dapi_Impl() noexcept
 {
 }
 
-const std::vector<std::string> &Dapi_Impl::errors() const
+std::vector<std::string> Dapi_Impl::errors() const
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	return errors_;
 }
 
 bool Dapi_Impl::valid() const
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	return db_ != nullptr;
 }
 
@@ -40,6 +43,7 @@ void Dapi_Impl::beginCall() const
 
 bool Dapi_Impl::init(const char *dbPath)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 
 	sqlite3 *db{nullptr};
@@ -57,12 +61,14 @@ bool Dapi_Impl::init(const char *dbPath)
 
 bool Dapi_Impl::createReminders()
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	return run(CreateReminders, {});
 }
 
 std::vector<int> Dapi_Impl::getFieldsMaxLen() const
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 
 	std::vector<int> response;
@@ -294,6 +300,7 @@ bool Dapi_Impl::run(const std::string &sql, const std::vector<std::string> &valu
 
 Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filter) const
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 
 	const char *orderBy = order.empty() ? "rowid" : allowedOrder(order);
@@ -335,6 +342,7 @@ Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filt
 
 bool Dapi_Impl::insert(const Reminder &reminder)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	return run("insert into reminders(name, type, login, md5, hint, details) values(?, ?, ?, ?, ?, ?)",
 	           {reminder.name, reminder.type, reminder.login, reminder.md5, reminder.hint, reminder.details});
@@ -342,6 +350,7 @@ bool Dapi_Impl::insert(const Reminder &reminder)
 
 bool Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::string> &values)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	if (rowId < 0 || values.empty()) {
 		errors_.emplace_back("Wrong update parameters, cannot proceed");
@@ -359,6 +368,7 @@ bool Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::str
 
 bool Dapi_Impl::update(const Filter &filter, const std::unordered_map<std::string, std::string> &values)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	if (values.empty()) {
 		errors_.emplace_back("Wrong update parameters, cannot proceed");
@@ -384,6 +394,7 @@ std::string Dapi_Impl::createHash(const std::string &password) const
 
 bool Dapi_Impl::checkPassword(int rowId, const std::string &password) const
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	if (rowId < 0) {
 		errors_.emplace_back("Wrong check parameters, cannot proceed");
@@ -415,12 +426,14 @@ bool Dapi_Impl::checkPassword(int rowId, const std::string &password) const
 
 bool Dapi_Impl::deleteById(int rowId)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	return run("delete from reminders where rowid = ?", {std::to_string(rowId)});
 }
 
 bool Dapi_Impl::deleteByFilter(const Filter &filter)
 {
+	std::lock_guard<std::mutex> lock(mutex_);
 	beginCall();
 	std::string              sql{"delete from reminders"};
 	std::vector<std::string> bound;

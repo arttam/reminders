@@ -31,7 +31,8 @@ public:
 	bool init(const char* dbPath = "reminders.db");
 	bool createReminders() const;
 
-	const std::vector<std::string>& errors() const;
+	// A copy. Another call may clear the vector, so a reference would race.
+	std::vector<std::string> errors() const;
 
 	// Convenience
 	Reminders getAll() const;

@@ -19,7 +19,7 @@ bool Dapi::createReminders() const
 	return impl->createReminders();
 }
 
-const std::vector<std::string>& Dapi::errors() const
+std::vector<std::string> Dapi::errors() const
 {
 	return impl->errors();
 }
