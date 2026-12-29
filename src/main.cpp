@@ -1,235 +1,361 @@
-#include <sqlite3.h>
+#include "dapi.h"
 
-#include <iostream>
-#include <string>
-#include <vector>
-#include <iomanip>
+#include <algorithm>
+#include <charconv>
 #include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <ranges>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
-struct Reminder {
-	int         id;
-	std::string name;
-	std::string type;
-	std::string login;
-	std::string md5;
-	std::string hint;
-	std::string details;
-};
-enum class ReminderField { ID, NAME, TYPE, LOGIN, MD5, HINT, DETAILS };
-std::vector<int> fieldMaxLen;
+namespace {
 
-const std::string getAll("select rowid, * from reminders order by {{ORDER}}");
-const std::string getSome("select rowid, * from reminders where {{WHERE}}");
-const std::string getMexLength("select max(length(rowid)), max(length(name)), max(length(type)), max(length(login)), max(length(md5)), max(length(hint)), max(length(details)) from reminders");
-
-
-
-int main(int argc, char **argv)
+void showErrors(const Dapi& dapi)
 {
-   std::filesystem::path binPath(argv[0]);
-   binPath.replace_filename("reminders.db");
-
-	sqlite3 *db;
-	if (int rc = sqlite3_open(binPath.c_str(), &db); rc) {
-		std::cerr << "Error opening DB " << sqlite3_errmsg(db) << std::endl;
-		return -1;
+	for (const auto& error : dapi.errors()) {
+		std::cerr << error << '\n';
 	}
-	std::cout << "Opened DB succeessfully" << std::endl;
+}
 
+// "name like %x%" or "login = ada". The value is the rest of the line, quotes not required.
+std::optional<Filter> parseFilter(const std::string& text)
+{
+	const std::size_t columnEnd = text.find(' ');
+	if (columnEnd == std::string::npos || columnEnd == 0) {
+		return std::nullopt;
+	}
+	const std::size_t compareEnd = text.find(' ', columnEnd + 1);
+	if (compareEnd == std::string::npos) {
+		return std::nullopt;
+	}
 
-	char      *possibleError{nullptr};
-	const auto reportError([&possibleError, &db](const std::string &callType) {
-		std::cerr << "Failed to " << callType << " : "
-		          << (possibleError == nullptr ? "" : possibleError) << std::endl;
-		sqlite3_free(possibleError);
-		sqlite3_close(db);
+	const std::string compare = text.substr(columnEnd + 1, compareEnd - columnEnd - 1);
+	Filter            filter{text.substr(0, columnEnd), Compare::Like, text.substr(compareEnd + 1)};
+	if (compare == "=") {
+		filter.compare = Compare::Equal;
+	}
+	else if (compare != "like") {
+		return std::nullopt;
+	}
+	return filter;
+}
+
+std::vector<std::string> split(const std::string& text, char separator)
+{
+	// An empty line is one empty field. views::split yields no parts for an empty range.
+	if (text.empty()) {
+		return {""};
+	}
+	std::vector<std::string> parts;
+	for (const auto part : text | std::views::split(std::views::single(separator))) {
+		parts.emplace_back(part.begin(), part.end());
+	}
+	return parts;
+}
+
+std::optional<int> parseRowId(const std::string& text)
+{
+	int value = 0;
+	const char* const begin = text.data();
+	const char* const end   = begin + text.size();
+	const auto [ptr, error] = std::from_chars(begin, end, value);
+	if (error != std::errc{} || ptr != end || value < 0) {
+		return std::nullopt;
+	}
+	return value;
+}
+
+// "name=Ada|hint=it's a hint". The value is everything after the first '='.
+std::optional<std::unordered_map<std::string, std::string>> parseAssignments(const std::string& text)
+{
+	if (text.empty()) {
+		return std::nullopt;
+	}
+	std::unordered_map<std::string, std::string> values;
+	for (const std::string& part : split(text, '|')) {
+		const std::size_t eq = part.find('=');
+		if (eq == std::string::npos || eq == 0) {
+			return std::nullopt;
+		}
+		values[part.substr(0, eq)] = part.substr(eq + 1);
+	}
+	return values;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+	std::filesystem::path dbPath(argv[0]);
+	dbPath.replace_filename("reminders.db");
+
+	Dapi dapi;
+	if (!dapi.init(dbPath.c_str())) {
+		std::cerr << "Failed to open " << dbPath << '\n';
+		showErrors(dapi);
+		return 1;
+	}
+	if (!dapi.createReminders()) {
+		std::cerr << "Failed to create reminders table in " << dbPath << '\n';
+		showErrors(dapi);
+		return 1;
+	}
+
+	std::vector<int> fieldMaxLen = dapi.getFieldsMaxLen();
+	if (fieldMaxLen.size() < 7) {
+		std::cerr << "Could not read column widths from " << dbPath << '\n';
+		showErrors(dapi);
+		return 1;
+	}
+
+	std::vector<Reminder> reminders;
+	std::string           command;
+
+	const auto showReminders([&reminders, &fieldMaxLen]() {
+		if (reminders.empty()) {
+			std::cout << "Nothing to show, reminders are empty\n";
+			return;
+		}
+		for (const auto& r : reminders) {
+			std::cout << std::right << std::setw(fieldMaxLen[0] + 1) << r.id << "| " << std::left
+			          << std::setw(fieldMaxLen[1] + 1) << r.name << "| " << std::setw(fieldMaxLen[2] + 1) << r.type
+			          << "| " << std::setw(fieldMaxLen[3] + 1) << r.login << "| " << std::setw(fieldMaxLen[4] + 1)
+			          << r.md5 << "| " << std::setw(fieldMaxLen[5] + 1) << r.hint << "| "
+			          << std::setw(fieldMaxLen[6] + 1) << r.details << '\n';
+		}
 	});
 
-   const auto populateMaxFieldLenght(
-         [](void *pToVector, int columnCount, char **columnValues, char **columnNames)
-         {
-            std::vector<int>* pVector = reinterpret_cast<std::vector<int>* >(pToVector);
-            for (int colNr = 0; colNr < columnCount; ++colNr) {
-               pVector->emplace_back(std::stoi(columnValues[colNr]));
-            }
-            return 0;
-         });
-
-   if (int rc = sqlite3_exec(db, getMexLength.c_str(), populateMaxFieldLenght, &fieldMaxLen, &possibleError);
-       rc != SQLITE_OK) {
-      reportError("OBTAINING MAX LENGTH");
-      return -1;
-   }
-
-   std::string orderBy{"rowid"};
-	std::vector<Reminder> reminders;
-
-	const auto populateReminders(
-	    [](void *pToReminders, int columnsCount, char **columnValues, char **columnNames) {
-		    Reminder reminder;
-		    for (int colNr = 0; colNr < columnsCount; ++colNr) {
-			    switch (static_cast<ReminderField>(colNr)) {
-				    case ReminderField::ID:
-					    reminder.id = std::stoi(columnValues[colNr]);
-					    break;
-				    case ReminderField::NAME:
-					    reminder.name = columnValues[colNr];
-					    break;
-				    case ReminderField::TYPE:
-					    reminder.type = columnValues[colNr];
-					    break;
-				    case ReminderField::LOGIN:
-					    reminder.login = columnValues[colNr];
-					    break;
-				    case ReminderField::MD5:
-					    reminder.md5 = columnValues[colNr];
-					    break;
-				    case ReminderField::HINT:
-					    reminder.hint = columnValues[colNr];
-					    break;
-				    case ReminderField::DETAILS:
-					    reminder.details = columnValues[colNr];
-					    break;
-			    }
-		    }
-
-		    std::vector<Reminder> *pMap = reinterpret_cast<std::vector<Reminder> *>(pToReminders);
-		    pMap->emplace_back(reminder);
-
-		    return 0;
-	    });
-
-	const auto showReminders([&reminders]() {
-		if (!reminders.empty()) {
-			for (const auto &r : reminders) {
-				std::cout 
-               << std::right << std::setw(fieldMaxLen[0] + 1) << r.id << "| " 
-               << std::left << std::setw(fieldMaxLen[1] + 1) << r.name << "| " 
-               << std::setw(fieldMaxLen[2] + 1) << r.type << "| " 
-               << std::setw(fieldMaxLen[3] + 1) << r.login << "| "
-               << std::setw(fieldMaxLen[4] + 1) << r.md5 << "| " 
-               << std::setw(fieldMaxLen[5] + 1) << r.hint << "| " 
-               << std::setw(fieldMaxLen[6] + 1) << r.details
-               << std::endl;
-			}
+	const auto listReminders([&]() {
+		if (command.size() == 1) {
+			reminders = dapi.getAll();
 		}
 		else {
-			std::cout << "Nothing to show, reminders are empty" << std::endl;
+			std::string order{"rowid"};
+			switch (command[1]) {
+				case 'n':
+				case 'N':
+					order = "name";
+					break;
+				case 't':
+				case 'T':
+					order = "type";
+					break;
+				case 'l':
+				case 'L':
+					order = "login";
+					break;
+				default:
+					std::cout << "Unknown order '" << command[1] << "', using rowid\n";
+					break;
+			}
+			reminders = dapi.select(order);
 		}
+		showErrors(dapi);
+		return true;
 	});
 
-	const auto buildQuery([](const std::string &order) {
-		std::string query(getAll);
-		auto        orderPos = query.find("{{ORDER}}");
-		query.replace(orderPos, 9, order);
+	const auto searchReminders([&]() {
+		if (command.size() < 2) {
+			std::cout << "Search needs a condition. Try: sn name, or s name like %x%\n";
+			return false;
+		}
 
-      return query;
+		std::optional<Filter> filter;
+		const std::string     value = command.size() > 3 ? command.substr(3) : std::string{};
+		switch (command[1]) {
+			case 'n':
+			case 'N':
+				filter = Filter{"name", Compare::Like, value};
+				break;
+			case 'l':
+			case 'L':
+				filter = Filter{"login", Compare::Like, value};
+				break;
+			case 't':
+			case 'T':
+				filter = Filter{"type", Compare::Like, value};
+				break;
+			case ' ':
+				filter = parseFilter(command.substr(2));
+				if (!filter) {
+					std::cout << "Use: s <column> like <text>   or   s <column> = <text>\n";
+					return false;
+				}
+				break;
+			default:
+				std::cout << "Unknown search '" << command[1] << "'. Use sn, sl, st, or s <column> like <text>\n";
+				return false;
+		}
+
+		const char* compare = filter->compare == Compare::Equal ? "=" : "like";
+		std::cout << "Searching " << filter->column << ' ' << compare << ' ' << filter->value << '\n';
+		reminders = dapi.select({}, *filter);
+		showErrors(dapi);
+		return true;
 	});
 
-	const auto buildSearch([](const std::string &where) {
-		std::string query(getSome);
-		auto        filterPos = query.find("{{WHERE}}");
-		query.replace(filterPos, 9, where);
-
-      return query;
+	const auto refreshWidths([&]() {
+		std::vector<int> next = dapi.getFieldsMaxLen();
+		if (next.size() < 7) {
+			showErrors(dapi);
+			return;
+		}
+		fieldMaxLen = std::move(next);
 	});
 
-   std::string queryStr;
-	std::string command;
+	const auto rowExists([&](int rowId) {
+		const Reminders rows = dapi.getAll();
+		showErrors(dapi);
+		if (!dapi.errors().empty()) {
+			return false;
+		}
+		if (std::ranges::any_of(rows, [rowId](const Reminder& reminder) { return reminder.id == rowId; })) {
+			return true;
+		}
+		std::cout << "No row " << rowId << '\n';
+		return false;
+	});
 
-   const auto listReminders([]() {
-   });
+	const auto addReminder([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: a name|type|login|md5|hint|details\n";
+			return;
+		}
+		const std::vector<std::string> fields = split(command.substr(2), '|');
+		if (fields.size() != 6) {
+			std::cout << "Add needs 6 fields: name|type|login|md5|hint|details\n";
+			return;
+		}
+		const Reminder reminder{-1, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]};
+		if (!dapi.insert(reminder)) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Added\n";
+	});
 
-   const auto searchReminders([]() {
-   });
+	const auto editReminder([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: e <rowid> name=Ada|hint=new hint\n";
+			return;
+		}
+		const std::string rest = command.substr(2);
+		const std::size_t gap  = rest.find(' ');
+		if (gap == std::string::npos) {
+			std::cout << "Use: e <rowid> column=value|column=value\n";
+			return;
+		}
+		const std::optional<int> rowId = parseRowId(rest.substr(0, gap));
+		const auto values = parseAssignments(rest.substr(gap + 1));
+		if (!rowId || !values) {
+			std::cout << "Use: e <rowid> column=value|column=value\n";
+			return;
+		}
+		if (!rowExists(*rowId)) {
+			return;
+		}
+		if (!dapi.update(*rowId, *values)) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Updated " << *rowId << '\n';
+	});
 
-   const auto editReminder([]() {
-   });
+	const auto setPassword([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: p <rowid> <password>\n";
+			return;
+		}
+		const std::string rest = command.substr(2);
+		const std::size_t gap  = rest.find(' ');
+		if (gap == std::string::npos) {
+			std::cout << "Use: p <rowid> <password>\n";
+			return;
+		}
+		const std::optional<int> rowId = parseRowId(rest.substr(0, gap));
+		if (!rowId) {
+			std::cout << "Use: p <rowid> <password>\n";
+			return;
+		}
+		const std::string password = rest.substr(gap + 1);
+		if (!rowExists(*rowId)) {
+			return;
+		}
+		const std::string hash = dapi.createHash(password);
+		if (!dapi.update(*rowId, {{"md5", hash}})) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Updated hash for " << *rowId << '\n';
+	});
 
-   const auto addReminder([]() {
-   });
+	const auto deleteReminder([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: d <rowid>\n";
+			return;
+		}
+		const std::optional<int> rowId = parseRowId(command.substr(2));
+		if (!rowId) {
+			std::cout << "Use: d <rowid>\n";
+			return;
+		}
+		if (!rowExists(*rowId)) {
+			return;
+		}
+		if (!dapi.deleteById(*rowId)) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Deleted " << *rowId << '\n';
+	});
 
-   const auto delReminder([]() {
-   });
-
-   std::cout << "\n: ";
+	std::cout << "\n: ";
 	std::getline(std::cin, command);
-	while (!command.empty() && command[0] != 'q') {
+	while (!command.empty() && command[0] != 'q' && command[0] != 'Q') {
+		reminders.clear();
 		switch (command[0]) {
 			case 'l':
-			case 'L': {
-               if (command.size() == 1) {
-                    queryStr = buildQuery("rowid");
-               }
-               else {
-                  switch(command[1]) {
-                     case 'n':
-                     case 'N':
-                        queryStr = buildQuery("name");
-                        break;
-                     case 't':
-                     case 'T':
-                        queryStr = buildQuery("type");
-                        break;
-                     case 'l':
-                     case 'L':
-                        queryStr = buildQuery("login");
-                        break;
-                  }
-               }
-            }
-            break;
-         case 's':
-         case 'S':
-            if (command.size() == 1) {
-               // Plain search
-               command.erase(0, 2);
-               queryStr = buildSearch(command);
-            }
-            else {
-               switch(command[1]) {
-                  case 'n':
-                  case 'N': {
-                               command.replace(0, 3, "name like '");
-                               command.append("'");
-                            }
-                     break;
-                  case 'l':
-                  case 'L':{
-                               command.replace(0, 3, "login like '");
-                               command.append("'");
-                            }
+			case 'L':
+				if (listReminders()) {
+					showReminders();
+				}
+				break;
+			case 's':
+			case 'S':
+				if (searchReminders()) {
+					showReminders();
+				}
+				break;
+			case 'a':
+			case 'A':
+				addReminder();
+				break;
+			case 'e':
+			case 'E':
+				editReminder();
+				break;
+			case 'd':
+			case 'D':
+				deleteReminder();
+				break;
+			case 'p':
+			case 'P':
+				setPassword();
+				break;
+			default:
+				std::cout << "Unknown command. l lists, s searches, a adds, e edits, d deletes, p sets a password hash, q quits\n";
+				break;
+		}
 
-                     break;
-                  case 't':
-                  case 'T':{
-                               command.replace(0, 3, "type like '");
-                               command.append("'");
-                            }
-
-                     break;
-               }
-               queryStr = buildSearch(command);
-               std::cout << "Searching like: " << queryStr << std::endl;
-            }
-            break;
-      }
-
-      if (int rc = sqlite3_exec(db, queryStr.c_str(), populateReminders, &reminders, &possibleError);
-          rc != SQLITE_OK) {
-         reportError("QUERY RECORDS");
-         return -1;
-      }
-
-      showReminders();
-      reminders.clear();
-
-      std::cout << "\n: ";
-      std::getline(std::cin, command);
-   }
-   
-
-	sqlite3_close(db);
+		std::cout << "\n: ";
+		std::getline(std::cin, command);
+	}
 
 	return 0;
 }
