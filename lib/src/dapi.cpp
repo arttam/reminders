@@ -44,6 +44,11 @@ bool Dapi::insert(const Reminder& reminder) const
 	return impl->insert(reminder);
 }
 
+std::string Dapi::createHash(const std::string& password) const
+{
+	return impl->createHash(password);
+}
+
 bool Dapi::checkPassword(int rowId, const std::string& password) const
 {
 	return impl->checkPassword(rowId, password);

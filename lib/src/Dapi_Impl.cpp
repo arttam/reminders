@@ -377,6 +377,11 @@ bool Dapi_Impl::update(const Filter &filter, const std::unordered_map<std::strin
 	return run(sql, bound);
 }
 
+std::string Dapi_Impl::createHash(const std::string &password) const
+{
+	return md5Hex(password);
+}
+
 bool Dapi_Impl::checkPassword(int rowId, const std::string &password) const
 {
 	beginCall();
@@ -402,7 +407,7 @@ bool Dapi_Impl::checkPassword(int rowId, const std::string &password) const
 	}
 
 	const std::string stored = columnText(stmt.get(), 0);
-	const std::string hashed = md5Hex(password);
+	const std::string hashed = createHash(password);
 	return std::ranges::equal(stored, hashed, [](unsigned char left, unsigned char right) {
 		return std::tolower(left) == std::tolower(right);
 	});

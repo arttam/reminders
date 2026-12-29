@@ -44,6 +44,9 @@ public:
 
 	bool insert(const Reminder& reminder) const;
 
+	// MD5 of password as 32 lowercase hex digits. Does not read the database or errors().
+	std::string createHash(const std::string& password) const;
+
 	// True when the row's md5 column equals the MD5 of password, as 32 hex digits.
 	// Either hex case matches. A wrong password returns false and leaves errors empty.
 	// A negative id or a missing row returns false and records an error.

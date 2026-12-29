@@ -218,14 +218,18 @@ int deleteRow()
 
 int checkPassword()
 {
+	// RFC 1321: MD5("abc") and MD5(""). Hashing does not need an open database.
+	const std::string abcHash{"900150983cd24fb0d6963f7d28e17f72"};
+	const std::string emptyHash{"d41d8cd98f00b204e9800998ecf8427e"};
+	Dapi              bare;
+	if (bare.createHash("abc") != abcHash || bare.createHash("") != emptyHash || !bare.errors().empty()) {
+		return fail(bare, "createHash did not match RFC 1321");
+	}
+
 	Dapi dapi;
 	if (const int rc = openFresh("/tmp/testdb-check", dapi); rc != 0) {
 		return rc;
 	}
-
-	// RFC 1321: MD5("abc") and MD5("").
-	const std::string abcHash{"900150983cd24fb0d6963f7d28e17f72"};
-	const std::string emptyHash{"d41d8cd98f00b204e9800998ecf8427e"};
 	if (!dapi.insert({-1, "Alpha", "Home", "a@t", abcHash, "h", "d"}) ||
 	    !dapi.insert({-1, "Beta", "Work", "b@t", emptyHash, "h", "d"})) {
 		return fail(dapi, "insert failed");
@@ -240,6 +244,9 @@ int checkPassword()
 
 	if (dapi.checkPassword(-1, "abc") || dapi.errors().size() != 1) {
 		return fail(dapi, "negative id should fail");
+	}
+	if (dapi.createHash("abc") != abcHash || dapi.errors().size() != 1) {
+		return fail(dapi, "createHash should leave the previous error in place");
 	}
 	if (!dapi.checkPassword(alpha->id, "abc") || !dapi.errors().empty()) {
 		return fail(dapi, "abc should match Alpha");
@@ -262,6 +269,12 @@ int checkPassword()
 	}
 	if (!dapi.checkPassword(alpha->id, "abc") || !dapi.errors().empty()) {
 		return fail(dapi, "uppercase stored hash should match");
+	}
+
+	if (!dapi.update(alpha->id, {{"md5", dapi.createHash("other secret")}}) ||
+	    !dapi.checkPassword(alpha->id, "other secret") || dapi.checkPassword(alpha->id, "abc") ||
+	    !dapi.errors().empty()) {
+		return fail(dapi, "replaced hash should match only the new password");
 	}
 
 	if (dapi.checkPassword(9999, "abc") || dapi.errors().empty()) {

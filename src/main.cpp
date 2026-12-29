@@ -265,6 +265,35 @@ int main(int argc, char** argv)
 		std::cout << "Updated " << *rowId << '\n';
 	});
 
+	const auto setPassword([&]() {
+		if (command.size() < 3 || command[1] != ' ') {
+			std::cout << "Use: p <rowid> <password>\n";
+			return;
+		}
+		const std::string rest = command.substr(2);
+		const std::size_t gap  = rest.find(' ');
+		if (gap == std::string::npos) {
+			std::cout << "Use: p <rowid> <password>\n";
+			return;
+		}
+		const std::optional<int> rowId = parseRowId(rest.substr(0, gap));
+		if (!rowId) {
+			std::cout << "Use: p <rowid> <password>\n";
+			return;
+		}
+		const std::string password = rest.substr(gap + 1);
+		if (!rowExists(*rowId)) {
+			return;
+		}
+		const std::string hash = dapi.createHash(password);
+		if (!dapi.update(*rowId, {{"md5", hash}})) {
+			showErrors(dapi);
+			return;
+		}
+		refreshWidths();
+		std::cout << "Updated hash for " << *rowId << '\n';
+	});
+
 	const auto deleteReminder([&]() {
 		if (command.size() < 3 || command[1] != ' ') {
 			std::cout << "Use: d <rowid>\n";
@@ -315,8 +344,12 @@ int main(int argc, char** argv)
 			case 'D':
 				deleteReminder();
 				break;
+			case 'p':
+			case 'P':
+				setPassword();
+				break;
 			default:
-				std::cout << "Unknown command. l lists, s searches, a adds, e edits, d deletes, q quits\n";
+				std::cout << "Unknown command. l lists, s searches, a adds, e edits, d deletes, p sets a password hash, q quits\n";
 				break;
 		}
 
