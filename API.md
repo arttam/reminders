@@ -6,7 +6,7 @@
 ```
 POST   /api/v1/reminders
 ```
-> This call, at this point, will include MD5 hash of reminder password, if any
+> This call, at this point, will include password in plain text, it will be hashed on server side
 #### Response:
 - 201 - Reminder created with success, with `Location` header containing created reminder URI
 - 400 - Reminder failed to create due to bad input
@@ -18,9 +18,9 @@ POST   /api/v1/reminders
   "name": "CWJobs2",
   "type": "Work",
   "login": "gmailWork",
-  "md5": "",
-  "hint": "V*BC2",
-  "description": "CWJobs Recruitment 2"
+  "password": "to-be-addressed",
+  "hint": "JobsHint",
+  "details": "CWJobs Recruitment 2"
 }
 ```
 
@@ -31,15 +31,16 @@ GET    /api/v1/reminders/{id}
 ```
 Where **FILTER**
 `column=COLUMN&op=OPERATION&value=VALUE`
-- **COLUMN** - one of Reminder fields
+- **COLUMN** - one of editable Reminder fields (name, type, login, hint, details)
 - **OPERATION** - either **like** or **equal**
 > No MD5 will be returned in payload, `hasPassword` flag will be returned instead
 #### Response:
 - 200 - Reminders retrieved with success
+- 400 - Reminder failed to retrieve due to bad input
 - 404 - Reminder was not found **only relevant** for `/api/v1/reminders/{id}` call
 - 500 - Reminders failed to retrieve due to database error
 
-#### Respose example:
+#### Response example:
 ```
 [
   {
@@ -48,8 +49,8 @@ Where **FILTER**
   "type": "Work",
   "login": "gmailWork",
   "hasPassword": true,
-  "hint": "V*BC",
-  "description": "CWJobs Recruitment"
+  "hint": "JobsHint",
+  "details": "CWJobs Recruitment"
   },
   {
   "id": 18,
@@ -57,12 +58,12 @@ Where **FILTER**
   "type": "Home",
   "login": "123456789",
   "hasPassword": false,
-  "hint": "V*G0D",
-  "description": "My world known domain"
+  "hint": "DaddysHint",
+  "details": "My world known domain"
   }
 ]
 ```
-
+> Please note `/api/v1/reminders/{id}` would return single reminder, not array of them
 
 
 ### Replace entire reminder record
@@ -70,7 +71,7 @@ Where **FILTER**
 PUT    /api/v1/reminders/{id}
 ```
 Payload - complete reminder payload
-> This call, at this point, might include MD5 hash of reminder password, if any
+> This call, at this point, may include password, which will be hashed on server side
 
 #### Response:
 - 200 - Reminder updated with success
@@ -83,7 +84,7 @@ Payload - complete reminder payload
 PATCH  /api/v1/reminders/{id}
 ```
 Payload - JSON of fields to be updated
-> This call, at this point, might include MD5 hash of reminder password, if any
+> This call, at this point, might include password, which will be hashed on server side
 
 #### Response:
 - 200 - Reminder updated with success
@@ -113,8 +114,9 @@ Payload Json with password to check
 ```
 #### Response:
 - 200 - Check took place with success, result in response payload
-- 404 - Check did not happened because such ID does not exist
-- 500 - Check did not happened because of database error
+- 400 - Check failed to due to bad input
+- 404 - Check did not happend because such ID does not exist
+- 500 - Check did not happend because of database error
 #### Response payload:
 ```
 {
