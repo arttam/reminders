@@ -11,9 +11,9 @@ namespace {
 constexpr const char* host = "127.0.0.1";
 constexpr int         port = 8080;
 
-void showErrors(const Dapi& dapi)
+void showErrors(const std::vector<std::string>& errors)
 {
-	for (const std::string& error : dapi.errors()) {
+	for (const std::string& error : errors) {
 		std::cerr << error << '\n';
 	}
 }
@@ -28,27 +28,41 @@ int main(int argc, char** argv)
 	}
 	const char* dbPath = argc == 2 ? argv[1] : "reminders.db";
 
-	Dapi dapi;
-	if (!dapi.init(dbPath)) {
-		showErrors(dapi);
+	Dapi             dapi;
+	const CallStatus opened = dapi.init(dbPath);
+	if (!opened) {
+		showErrors(opened.errors);
 		return 1;
 	}
-	if (!dapi.createReminders()) {
-		showErrors(dapi);
+	const CallStatus created = dapi.createReminders();
+	if (!created) {
+		showErrors(created.errors);
 		return 1;
 	}
 
 	httplib::Server server;
+	// Fires for every status >= 400, including a handler that already wrote a body.
+	// Leave that body alone. An empty one, such as an unknown route, becomes the JSON error.
+	server.set_error_handler([](const httplib::Request&, httplib::Response& response) {
+		if (!response.body.empty()) {
+			return;
+		}
+		if (response.status == -1) {
+			response.status = httplib::StatusCode::NotFound_404;
+		}
+		nlohmann::json body;
+		body["errors"] = nlohmann::json::array({httplib::status_message(response.status)});
+		response.set_content(body.dump(), "application/json");
+	});
 	server.Get("/api/v1/reminders", [&dapi](const httplib::Request&, httplib::Response& response) {
-		const Reminders                rows   = dapi.getAll();
-		const std::vector<std::string> errors = dapi.errors();
-		if (!errors.empty()) {
+		const auto listed = dapi.getAll();
+		if (!listed) {
 			response.status = httplib::StatusCode::InternalServerError_500;
-			response.set_content(nlohmann::json{{"errors", errors}}.dump(), "application/json");
+			response.set_content(nlohmann::json{{"errors", listed.errors}}.dump(), "application/json");
 			return;
 		}
 		response.status = httplib::StatusCode::OK_200;
-		response.set_content(nlohmann::json(rows).dump(), "application/json");
+		response.set_content(nlohmann::json(listed.value).dump(), "application/json");
 	});
 
 	std::cout << "Listening on " << host << ':' << port << std::endl;

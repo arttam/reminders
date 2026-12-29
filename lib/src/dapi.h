@@ -23,40 +23,55 @@ struct Filter {
 	std::string value;
 };
 
+// Outcome of one call. The errors belong to that call, not to the Dapi object.
+struct CallStatus {
+	std::vector<std::string> errors;
+
+	bool ok() const { return errors.empty(); }
+	explicit operator bool() const { return ok(); }
+};
+
+template <typename T>
+struct CallResult {
+	T                        value{};
+	std::vector<std::string> errors;
+
+	bool ok() const { return errors.empty(); }
+	explicit operator bool() const { return ok(); }
+};
+
 class Dapi {
 public:
 	Dapi() noexcept;
 	~Dapi();
 
-	bool init(const char* dbPath = "reminders.db");
-	bool createReminders() const;
-
-	// A copy. Another call may clear the vector, so a reference would race.
-	std::vector<std::string> errors() const;
+	CallStatus init(const char* dbPath = "reminders.db");
+	CallStatus createReminders() const;
 
 	// Convenience
-	Reminders getAll() const;
+	CallResult<Reminders> getAll() const;
 
 	// Sanity
 	bool valid() const;
 
-	std::vector<int> getFieldsMaxLen() const;
-	Reminders        select(const std::string& order = {}, std::optional<Filter> filter = std::nullopt) const;
+	CallResult<std::vector<int>> getFieldsMaxLen() const;
+	CallResult<Reminders>        select(const std::string&   order  = {},
+	                                    std::optional<Filter> filter = std::nullopt) const;
 
-	bool insert(const Reminder& reminder) const;
+	CallStatus insert(const Reminder& reminder) const;
 
-	// MD5 of password as 32 lowercase hex digits. Does not read the database or errors().
+	// MD5 of password as 32 lowercase hex digits. Does not use the database.
 	std::string createHash(const std::string& password) const;
 
-	// True when the row's md5 column equals the MD5 of password, as 32 hex digits.
-	// Either hex case matches. A wrong password returns false and leaves errors empty.
-	// A negative id or a missing row returns false and records an error.
-	bool checkPassword(int rowId, const std::string& password) const;
+	// value is true when the stored hash matches. ok() is false when the check
+	// could not run: a negative id, a missing row, or a database error.
+	// A wrong password is ok() with value false.
+	CallResult<bool> checkPassword(int rowId, const std::string& password) const;
 
-	bool update(int rowId, const std::unordered_map<std::string, std::string>& values) const;
-	bool update(const Filter& filter, const std::unordered_map<std::string, std::string>& values) const;
-	bool deleteById(int rowId) const;
-	bool deleteByFilter(const Filter& filter) const;
+	CallStatus update(int rowId, const std::unordered_map<std::string, std::string>& values) const;
+	CallStatus update(const Filter& filter, const std::unordered_map<std::string, std::string>& values) const;
+	CallStatus deleteById(int rowId) const;
+	CallStatus deleteByFilter(const Filter& filter) const;
 
 private:
 	std::unique_ptr<Dapi_Impl> impl;

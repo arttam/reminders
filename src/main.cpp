@@ -12,9 +12,9 @@
 
 namespace {
 
-void showErrors(const Dapi& dapi)
+void showErrors(const std::vector<std::string>& errors)
 {
-	for (const auto& error : dapi.errors()) {
+	for (const auto& error : errors) {
 		std::cerr << error << '\n';
 	}
 }
@@ -92,23 +92,26 @@ int main(int argc, char** argv)
 	dbPath.replace_filename("reminders.db");
 
 	Dapi dapi;
-	if (!dapi.init(dbPath.c_str())) {
+	const CallStatus opened = dapi.init(dbPath.c_str());
+	if (!opened) {
 		std::cerr << "Failed to open " << dbPath << '\n';
-		showErrors(dapi);
+		showErrors(opened.errors);
 		return 1;
 	}
-	if (!dapi.createReminders()) {
+	const CallStatus created = dapi.createReminders();
+	if (!created) {
 		std::cerr << "Failed to create reminders table in " << dbPath << '\n';
-		showErrors(dapi);
+		showErrors(created.errors);
 		return 1;
 	}
 
-	std::vector<int> fieldMaxLen = dapi.getFieldsMaxLen();
-	if (fieldMaxLen.size() < 7) {
+	auto widths = dapi.getFieldsMaxLen();
+	if (!widths || widths.value.size() < 7) {
 		std::cerr << "Could not read column widths from " << dbPath << '\n';
-		showErrors(dapi);
+		showErrors(widths.errors);
 		return 1;
 	}
+	std::vector<int> fieldMaxLen = std::move(widths.value);
 
 	std::vector<Reminder> reminders;
 	std::string           command;
@@ -128,8 +131,9 @@ int main(int argc, char** argv)
 	});
 
 	const auto listReminders([&]() {
+		CallResult<Reminders> listed;
 		if (command.size() == 1) {
-			reminders = dapi.getAll();
+			listed = dapi.getAll();
 		}
 		else {
 			std::string order{"rowid"};
@@ -150,9 +154,10 @@ int main(int argc, char** argv)
 					std::cout << "Unknown order '" << command[1] << "', using rowid\n";
 					break;
 			}
-			reminders = dapi.select(order);
+			listed = dapi.select(order);
 		}
-		showErrors(dapi);
+		reminders = std::move(listed.value);
+		showErrors(listed.errors);
 		return true;
 	});
 
@@ -191,27 +196,28 @@ int main(int argc, char** argv)
 
 		const char* compare = filter->compare == Compare::Equal ? "=" : "like";
 		std::cout << "Searching " << filter->column << ' ' << compare << ' ' << filter->value << '\n';
-		reminders = dapi.select({}, *filter);
-		showErrors(dapi);
+		const auto listed = dapi.select({}, *filter);
+		reminders         = listed.value;
+		showErrors(listed.errors);
 		return true;
 	});
 
 	const auto refreshWidths([&]() {
-		std::vector<int> next = dapi.getFieldsMaxLen();
-		if (next.size() < 7) {
-			showErrors(dapi);
+		auto next = dapi.getFieldsMaxLen();
+		if (!next || next.value.size() < 7) {
+			showErrors(next.errors);
 			return;
 		}
-		fieldMaxLen = std::move(next);
+		fieldMaxLen = std::move(next.value);
 	});
 
 	const auto rowExists([&](int rowId) {
-		const Reminders rows = dapi.getAll();
-		showErrors(dapi);
-		if (!dapi.errors().empty()) {
+		const auto listed = dapi.getAll();
+		showErrors(listed.errors);
+		if (!listed) {
 			return false;
 		}
-		if (std::ranges::any_of(rows, [rowId](const Reminder& reminder) { return reminder.id == rowId; })) {
+		if (std::ranges::any_of(listed.value, [rowId](const Reminder& reminder) { return reminder.id == rowId; })) {
 			return true;
 		}
 		std::cout << "No row " << rowId << '\n';
@@ -228,9 +234,10 @@ int main(int argc, char** argv)
 			std::cout << "Add needs 6 fields: name|type|login|md5|hint|details\n";
 			return;
 		}
-		const Reminder reminder{-1, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]};
-		if (!dapi.insert(reminder)) {
-			showErrors(dapi);
+		const Reminder       reminder{-1, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]};
+		const CallStatus inserted = dapi.insert(reminder);
+		if (!inserted) {
+			showErrors(inserted.errors);
 			return;
 		}
 		refreshWidths();
@@ -257,8 +264,9 @@ int main(int argc, char** argv)
 		if (!rowExists(*rowId)) {
 			return;
 		}
-		if (!dapi.update(*rowId, *values)) {
-			showErrors(dapi);
+		const CallStatus updated = dapi.update(*rowId, *values);
+		if (!updated) {
+			showErrors(updated.errors);
 			return;
 		}
 		refreshWidths();
@@ -285,9 +293,10 @@ int main(int argc, char** argv)
 		if (!rowExists(*rowId)) {
 			return;
 		}
-		const std::string hash = dapi.createHash(password);
-		if (!dapi.update(*rowId, {{"md5", hash}})) {
-			showErrors(dapi);
+		const std::string hash    = dapi.createHash(password);
+		const CallStatus  stored = dapi.update(*rowId, {{"md5", hash}});
+		if (!stored) {
+			showErrors(stored.errors);
 			return;
 		}
 		refreshWidths();
@@ -307,8 +316,9 @@ int main(int argc, char** argv)
 		if (!rowExists(*rowId)) {
 			return;
 		}
-		if (!dapi.deleteById(*rowId)) {
-			showErrors(dapi);
+		const CallStatus removed = dapi.deleteById(*rowId);
+		if (!removed) {
+			showErrors(removed.errors);
 			return;
 		}
 		refreshWidths();

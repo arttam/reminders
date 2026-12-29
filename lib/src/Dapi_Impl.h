@@ -25,44 +25,42 @@ class Dapi_Impl {
 public:
 	Dapi_Impl() noexcept;
 
-	bool init(const char* dbPath);
-	bool createReminders();
+	CallStatus init(const char* dbPath);
+	CallStatus createReminders();
 
-	std::vector<int> getFieldsMaxLen() const;
-	Reminders        select(const std::string& order = {}, std::optional<Filter> filter = std::nullopt) const;
+	CallResult<std::vector<int>> getFieldsMaxLen() const;
+	CallResult<Reminders>        select(const std::string&   order  = {},
+	                                    std::optional<Filter> filter = std::nullopt) const;
 
-	bool insert(const Reminder& reminder);
+	CallStatus insert(const Reminder& reminder);
 	std::string createHash(const std::string& password) const;
-	bool checkPassword(int rowId, const std::string& password) const;
-	bool update(int rowId, const std::unordered_map<std::string, std::string>& values);
-	bool update(const Filter& filter, const std::unordered_map<std::string, std::string>& values);
-	bool deleteById(int rowId);
-	bool deleteByFilter(const Filter& filter);
+	CallResult<bool> checkPassword(int rowId, const std::string& password) const;
+	CallStatus update(int rowId, const std::unordered_map<std::string, std::string>& values);
+	CallStatus update(const Filter& filter, const std::unordered_map<std::string, std::string>& values);
+	CallStatus deleteById(int rowId);
+	CallStatus deleteByFilter(const Filter& filter);
 
-	// A copy. Another call may clear the vector, so a reference would race.
-	std::vector<std::string> errors() const;
-	bool                     valid() const;
+	bool valid() const;
 
 private:
-	// Public operations start by dropping errors from the previous call.
-	void beginCall() const;
-
 	// Returns the canonical spelling, or nullptr after recording an error.
 	// SQLite cannot bind a column name, so only these words may enter the SQL.
-	const char* allowedColumn(const std::string& name) const;
-	const char* allowedOrder(const std::string& name) const;
+	const char* allowedColumn(const std::string& name, std::vector<std::string>& errors) const;
+	const char* allowedOrder(const std::string& name, std::vector<std::string>& errors) const;
 
 	bool bindAssignments(const std::unordered_map<std::string, std::string>& values,
 	                     std::string&                                        assignments,
-	                     std::vector<std::string>&                           bound) const;
-	bool bindFilter(const Filter& filter, std::string& sql, std::vector<std::string>& bound) const;
-	bool run(const std::string& sql, const std::vector<std::string>& values);
+	                     std::vector<std::string>&                           bound,
+	                     std::vector<std::string>&                           errors) const;
+	bool bindFilter(const Filter&             filter,
+	                std::string&              sql,
+	                std::vector<std::string>& bound,
+	                std::vector<std::string>& errors) const;
+	bool run(const std::string& sql, const std::vector<std::string>& values, std::vector<std::string>& errors);
 
-	// Held for the whole of every public call that touches db_ or errors_.
+	// Held for the whole of every public call that touches db_.
 	// Private helpers assume it is already held and do not lock again.
 	mutable std::mutex mutex_;
-
-	mutable std::vector<std::string> errors_;
 
 	SQLiteUP db_;
 };

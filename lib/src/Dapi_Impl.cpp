@@ -42,52 +42,42 @@ Dapi_Impl::Dapi_Impl() noexcept
 {
 }
 
-std::vector<std::string> Dapi_Impl::errors() const
-{
-	std::lock_guard<std::mutex> lock(mutex_);
-	return errors_;
-}
-
 bool Dapi_Impl::valid() const
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	return db_ != nullptr;
 }
 
-void Dapi_Impl::beginCall() const
-{
-	errors_.clear();
-}
-
-bool Dapi_Impl::init(const char *dbPath)
+CallStatus Dapi_Impl::init(const char *dbPath)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
+	CallStatus                  status;
 
 	sqlite3 *db{nullptr};
 	if (int rc = sqlite3_open(dbPath, &db); rc) {
 		const char *message = db == nullptr ? "unknown error" : sqlite3_errmsg(db);
-		errors_.emplace_back(std::format("Error opening DB {}", message));
+		status.errors.emplace_back(std::format("Error opening DB {}", message));
 		sqlite3_close(db);
-		return false;
+		return status;
 	}
 	db_.reset(db);
 
-	writeLog("Opened DB succeessfully");
-	return true;
+	writeLog("Opened DB successfully");
+	return status;
 }
 
-bool Dapi_Impl::createReminders()
+CallStatus Dapi_Impl::createReminders()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
-	return run(CreateReminders, {});
+	CallStatus                  status;
+	run(CreateReminders, {}, status.errors);
+	return status;
 }
 
-std::vector<int> Dapi_Impl::getFieldsMaxLen() const
+CallResult<std::vector<int>> Dapi_Impl::getFieldsMaxLen() const
 {
-	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
+	std::lock_guard<std::mutex>  lock(mutex_);
+	CallResult<std::vector<int>> result;
 
 	std::vector<int> response;
 	char            *possibleError{nullptr};
@@ -109,15 +99,16 @@ std::vector<int> Dapi_Impl::getFieldsMaxLen() const
 	        &response,
 	        &possibleError);
 	    rc != SQLITE_OK) {
-		errors_.emplace_back(
+		result.errors.emplace_back(
 		    std::format("Failed to get max columns lengths: '{}'", (possibleError == nullptr ? "" : possibleError)));
 		if (possibleError != nullptr) {
 			sqlite3_free(possibleError);
 		}
-		return std::vector<int>{};
+		return result;
 	}
 
-	return response;
+	result.value = std::move(response);
+	return result;
 }
 
 namespace {
@@ -254,31 +245,32 @@ std::string md5Hex(const std::string &message)
 
 } // namespace
 
-const char *Dapi_Impl::allowedColumn(const std::string &name) const
+const char *Dapi_Impl::allowedColumn(const std::string &name, std::vector<std::string> &errors) const
 {
 	static const char *columns[]{"name", "type", "login", "md5", "hint", "details"};
 	const auto         found = std::ranges::find_if(columns, [&](const char *column) { return name == column; });
 	if (found == std::end(columns)) {
-		errors_.emplace_back(std::format("Unknown column '{}'", name));
+		errors.emplace_back(std::format("Unknown column '{}'", name));
 		return nullptr;
 	}
 	return *found;
 }
 
-const char *Dapi_Impl::allowedOrder(const std::string &name) const
+const char *Dapi_Impl::allowedOrder(const std::string &name, std::vector<std::string> &errors) const
 {
 	if (name == "rowid") {
 		return "rowid";
 	}
-	return allowedColumn(name);
+	return allowedColumn(name, errors);
 }
 
 bool Dapi_Impl::bindAssignments(const std::unordered_map<std::string, std::string> &values,
                                 std::string                                       &assignments,
-                                std::vector<std::string>                          &bound) const
+                                std::vector<std::string>                          &bound,
+                                std::vector<std::string>                          &errors) const
 {
 	for (const auto &[field, value] : values) {
-		const char *column = allowedColumn(field);
+		const char *column = allowedColumn(field, errors);
 		if (column == nullptr) {
 			return false;
 		}
@@ -291,9 +283,12 @@ bool Dapi_Impl::bindAssignments(const std::unordered_map<std::string, std::strin
 	return true;
 }
 
-bool Dapi_Impl::bindFilter(const Filter &filter, std::string &sql, std::vector<std::string> &bound) const
+bool Dapi_Impl::bindFilter(const Filter             &filter,
+                           std::string              &sql,
+                           std::vector<std::string> &bound,
+                           std::vector<std::string> &errors) const
 {
-	const char *column = allowedColumn(filter.column);
+	const char *column = allowedColumn(filter.column, errors);
 	if (column == nullptr) {
 		return false;
 	}
@@ -303,43 +298,42 @@ bool Dapi_Impl::bindFilter(const Filter &filter, std::string &sql, std::vector<s
 	return true;
 }
 
-bool Dapi_Impl::run(const std::string &sql, const std::vector<std::string> &values)
+bool Dapi_Impl::run(const std::string &sql, const std::vector<std::string> &values, std::vector<std::string> &errors)
 {
-	StmtPtr stmt = prepareStatement(db_.get(), sql, values, errors_);
+	StmtPtr stmt = prepareStatement(db_.get(), sql, values, errors);
 	if (!stmt) {
 		return false;
 	}
 	if (int rc = sqlite3_step(stmt.get()); rc != SQLITE_DONE) {
-		errors_.emplace_back(std::format("Failed to execute statement: '{}'", sqlite3_errmsg(db_.get())));
+		errors.emplace_back(std::format("Failed to execute statement: '{}'", sqlite3_errmsg(db_.get())));
 		return false;
 	}
 	return true;
 }
 
-Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filter) const
+CallResult<Reminders> Dapi_Impl::select(const std::string &order, std::optional<Filter> filter) const
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
+	CallResult<Reminders>       result;
 
-	const char *orderBy = order.empty() ? "rowid" : allowedOrder(order);
+	const char *orderBy = order.empty() ? "rowid" : allowedOrder(order, result.errors);
 	if (orderBy == nullptr) {
-		return Reminders{};
+		return result;
 	}
 
 	std::string              sql{"select rowid, * from reminders"};
 	std::vector<std::string> bound;
-	if (filter.has_value() && !bindFilter(*filter, sql, bound)) {
-		return Reminders{};
+	if (filter.has_value() && !bindFilter(*filter, sql, bound, result.errors)) {
+		return result;
 	}
 	sql += std::format(" order by {}", orderBy);
 
-	StmtPtr stmt = prepareStatement(db_.get(), sql, bound, errors_);
+	StmtPtr stmt = prepareStatement(db_.get(), sql, bound, result.errors);
 	if (!stmt) {
-		return Reminders{};
+		return result;
 	}
 
-	Reminders response;
-	int       rc{SQLITE_ROW};
+	int rc{SQLITE_ROW};
 	while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
 		Reminder reminder;
 		reminder.id      = sqlite3_column_int(stmt.get(), static_cast<int>(ReminderField::ID));
@@ -349,60 +343,63 @@ Reminders Dapi_Impl::select(const std::string &order, std::optional<Filter> filt
 		reminder.md5     = columnText(stmt.get(), static_cast<int>(ReminderField::MD5));
 		reminder.hint    = columnText(stmt.get(), static_cast<int>(ReminderField::HINT));
 		reminder.details = columnText(stmt.get(), static_cast<int>(ReminderField::DETAILS));
-		response.emplace_back(std::move(reminder));
+		result.value.emplace_back(std::move(reminder));
 	}
 	if (rc != SQLITE_DONE) {
-		errors_.emplace_back(std::format("Failed to get records: '{}'", sqlite3_errmsg(db_.get())));
-		return Reminders{};
+		result.errors.emplace_back(std::format("Failed to get records: '{}'", sqlite3_errmsg(db_.get())));
+		result.value.clear();
 	}
-	return response;
+	return result;
 }
 
-bool Dapi_Impl::insert(const Reminder &reminder)
+CallStatus Dapi_Impl::insert(const Reminder &reminder)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
-	return run("insert into reminders(name, type, login, md5, hint, details) values(?, ?, ?, ?, ?, ?)",
-	           {reminder.name, reminder.type, reminder.login, reminder.md5, reminder.hint, reminder.details});
+	CallStatus                  status;
+	run("insert into reminders(name, type, login, md5, hint, details) values(?, ?, ?, ?, ?, ?)",
+	    {reminder.name, reminder.type, reminder.login, reminder.md5, reminder.hint, reminder.details}, status.errors);
+	return status;
 }
 
-bool Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::string> &values)
+CallStatus Dapi_Impl::update(int rowId, const std::unordered_map<std::string, std::string> &values)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
+	CallStatus                  status;
 	if (rowId < 0 || values.empty()) {
-		errors_.emplace_back("Wrong update parameters, cannot proceed");
-		return false;
+		status.errors.emplace_back("Wrong update parameters, cannot proceed");
+		return status;
 	}
 
 	std::string              assignments;
 	std::vector<std::string> bound;
-	if (!bindAssignments(values, assignments, bound)) {
-		return false;
+	if (!bindAssignments(values, assignments, bound, status.errors)) {
+		return status;
 	}
 	bound.emplace_back(std::to_string(rowId));
-	return run(std::format("update reminders set {} where rowid = ?", assignments), bound);
+	run(std::format("update reminders set {} where rowid = ?", assignments), bound, status.errors);
+	return status;
 }
 
-bool Dapi_Impl::update(const Filter &filter, const std::unordered_map<std::string, std::string> &values)
+CallStatus Dapi_Impl::update(const Filter &filter, const std::unordered_map<std::string, std::string> &values)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
+	CallStatus                  status;
 	if (values.empty()) {
-		errors_.emplace_back("Wrong update parameters, cannot proceed");
-		return false;
+		status.errors.emplace_back("Wrong update parameters, cannot proceed");
+		return status;
 	}
 
 	std::string              assignments;
 	std::vector<std::string> bound;
-	if (!bindAssignments(values, assignments, bound)) {
-		return false;
+	if (!bindAssignments(values, assignments, bound, status.errors)) {
+		return status;
 	}
 	std::string sql = std::format("update reminders set {}", assignments);
-	if (!bindFilter(filter, sql, bound)) {
-		return false;
+	if (!bindFilter(filter, sql, bound, status.errors)) {
+		return status;
 	}
-	return run(sql, bound);
+	run(sql, bound, status.errors);
+	return status;
 }
 
 std::string Dapi_Impl::createHash(const std::string &password) const
@@ -410,53 +407,56 @@ std::string Dapi_Impl::createHash(const std::string &password) const
 	return md5Hex(password);
 }
 
-bool Dapi_Impl::checkPassword(int rowId, const std::string &password) const
+CallResult<bool> Dapi_Impl::checkPassword(int rowId, const std::string &password) const
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
+	CallResult<bool>            result;
 	if (rowId < 0) {
-		errors_.emplace_back("Wrong check parameters, cannot proceed");
-		return false;
+		result.errors.emplace_back("Wrong check parameters, cannot proceed");
+		return result;
 	}
 
 	StmtPtr stmt = prepareStatement(db_.get(), "select md5 from reminders where rowid = ?", {std::to_string(rowId)},
-	                                errors_);
+	                                result.errors);
 	if (!stmt) {
-		return false;
+		return result;
 	}
 
 	const int rc = sqlite3_step(stmt.get());
 	if (rc == SQLITE_DONE) {
-		errors_.emplace_back(std::format("No row {}", rowId));
-		return false;
+		result.errors.emplace_back(std::format("No row {}", rowId));
+		return result;
 	}
 	if (rc != SQLITE_ROW) {
-		errors_.emplace_back(std::format("Failed to read password hash: '{}'", sqlite3_errmsg(db_.get())));
-		return false;
+		result.errors.emplace_back(std::format("Failed to read password hash: '{}'", sqlite3_errmsg(db_.get())));
+		return result;
 	}
 
 	const std::string stored = columnText(stmt.get(), 0);
 	const std::string hashed = createHash(password);
-	return std::ranges::equal(stored, hashed, [](unsigned char left, unsigned char right) {
+	result.value = std::ranges::equal(stored, hashed, [](unsigned char left, unsigned char right) {
 		return std::tolower(left) == std::tolower(right);
 	});
+	return result;
 }
 
-bool Dapi_Impl::deleteById(int rowId)
+CallStatus Dapi_Impl::deleteById(int rowId)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
-	return run("delete from reminders where rowid = ?", {std::to_string(rowId)});
+	CallStatus                  status;
+	run("delete from reminders where rowid = ?", {std::to_string(rowId)}, status.errors);
+	return status;
 }
 
-bool Dapi_Impl::deleteByFilter(const Filter &filter)
+CallStatus Dapi_Impl::deleteByFilter(const Filter &filter)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	beginCall();
-	std::string              sql{"delete from reminders"};
-	std::vector<std::string> bound;
-	if (!bindFilter(filter, sql, bound)) {
-		return false;
+	CallStatus                  status;
+	std::string                 sql{"delete from reminders"};
+	std::vector<std::string>    bound;
+	if (!bindFilter(filter, sql, bound, status.errors)) {
+		return status;
 	}
-	return run(sql, bound);
+	run(sql, bound, status.errors);
+	return status;
 }
