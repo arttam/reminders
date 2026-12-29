@@ -7,6 +7,7 @@
 POST   /api/v1/reminders
 ```
 > This call, at this point, will include password in plain text, it will be hashed on server side
+> Minimal set of fields needed: `name`, `login`, `hint`
 #### Response:
 - 201 - Reminder created with success, with `Location` header containing created reminder URI
 - 400 - Reminder failed to create due to bad input
@@ -72,9 +73,11 @@ PUT    /api/v1/reminders/{id}
 ```
 Payload - complete reminder payload
 > This call, at this point, may include password, which will be hashed on server side
+> If password not included, existing hash will be cleared out
+> id field already specified it URI, so, if provided - will be ignored
 
 #### Response:
-- 200 - Reminder updated with success
+- 204 - Reminder updated with success
 - 400 - Reminder failed to update due to bad input
 - 404 - Reminder was not found
 - 500 - Reminder failed to update due to database error
@@ -85,9 +88,10 @@ PATCH  /api/v1/reminders/{id}
 ```
 Payload - JSON of fields to be updated
 > This call, at this point, might include password, which will be hashed on server side
+> id field already specified it URI, so, if provided - will be ignored
 
 #### Response:
-- 200 - Reminder updated with success
+- 204 - Reminder updated with success
 - 400 - Reminder failed to update due to bad input
 - 404 - Reminder was not found
 - 500 - Reminder failed to update due to database error
@@ -114,9 +118,9 @@ Payload Json with password to check
 ```
 #### Response:
 - 200 - Check took place with success, result in response payload
-- 400 - Check failed to due to bad input
-- 404 - Check did not happend because such ID does not exist
-- 500 - Check did not happend because of database error
+- 400 - Check failed due to bad input
+- 404 - Check did not happen because such ID does not exist
+- 500 - Check did not happen because of database error
 #### Response payload:
 ```
 {
